@@ -42,7 +42,10 @@ else
 fi
 
 echo "==> 校验 sha256"
-if [ -f "$TMP/SHA256SUMS" ]; then
+SUMS_DIR="$(dirname "$ARCHIVE")"
+if [ -f "$SUMS_DIR/SHA256SUMS" ]; then
+    ( cd "$SUMS_DIR" && sha256sum -c SHA256SUMS )
+elif [ -f "$TMP/SHA256SUMS" ]; then
     ( cd "$TMP" && sha256sum -c SHA256SUMS )
 else
     echo "    (没有 SHA256SUMS，跳过)"
@@ -51,7 +54,9 @@ fi
 echo "==> 安装到 $BIN_DIR"
 tar -xJf "$ARCHIVE" -C "$BIN_DIR"
 chmod 755 "$BIN_DIR/fish" "$BIN_DIR/fish_indent" "$BIN_DIR/fish_key_reader"
-"$BIN_DIR/fish" -N -c 'echo "   fish $version ok"'
+# 注意：这是 glibc 动态二进制，interpreter 是 /lib/ld-linux-aarch64.so.1，
+# 必须经 bionilux 执行，不能直接跑。
+"$PREFIX/bin/bionilux" "$BIN_DIR/fish" -N -c 'echo "   fish $version ok"'
 
 if [ ! -f "$WRAPPER" ] || grep -q 'glibc/bin/bash' "$WRAPPER" 2>/dev/null; then
     [ -f "$WRAPPER" ] && cp -p "$WRAPPER" "$WRAPPER.bak"
