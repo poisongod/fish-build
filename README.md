@@ -42,6 +42,15 @@ preload，所以子进程不会被重路由。动态链接的 fish 才会被注�
    > artifact 需要登录 GitHub 才能下载。装了 `gh` 的话：
    > `pkg install gh && gh auth login && gh run download -n fish-4.9.3-aarch64-glibc`
 
+   如果不想登录下载，可以推一个 `fish-` 开头的 tag，workflow 会自动把产物发到 Release：
+
+   ```sh
+   git tag fish-4.9.3
+   git push origin fish-4.9.3
+   ```
+
+   然后从仓库的 **Releases** 页面直接下载 tar.xz（无需登录）。
+
 ## 装到设备
 
 ```sh
