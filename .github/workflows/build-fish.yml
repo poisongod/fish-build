@@ -1,0 +1,89 @@
+name: build fish (aarch64, dynamic glibc)
+
+# 目标：产出 aarch64 + glibc + 动态链接 的 fish，
+# 这样 bionilux 才能把 libbionilux_preload.so 注入进去，
+# 实现「every child is rerouted through bionilux」。
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "fish-*"
+
+permissions:
+  contents: read
+
+env:
+  FISH_VERSION: "4.9.3"
+  # 编译时嵌进二进制的默认 PREFIX（与设备上的 glibc 前缀一致）
+  TERMUX_GLIBC_PREFIX: "/data/data/com.termux/files/usr/glibc"
+
+jobs:
+  build:
+    # 原生 arm64 runner。public 仓库免费；private 仓库按分钟计费。
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout fish ${{ env.FISH_VERSION }}
+        uses: actions/checkout@v4
+        with:
+          repository: fish-shell/fish-shell
+          ref: "4.9.3"
+          path: fish-src
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config gettext xz-utils
+
+      - name: Build
+        working-directory: fish-src
+        env:
+          # 让 pcre2-sys 静态编译 PCRE2，避免设备上缺 libpcre2-8.so.0
+          PCRE2_SYS_STATIC: "1"
+          PREFIX: ${{ env.TERMUX_GLIBC_PREFIX }}
+        run: cargo build --release --locked
+
+      - name: Verify dynamic linkage (bionilux preload 的前提)
+        working-directory: fish-src
+        run: |
+          set -eux
+          file target/release/fish
+          ldd target/release/fish
+          file target/release/fish | grep -q 'dynamically linked'
+          # 必须不是 static-pie，否则 bionilux 会拒绝注入
+          if file target/release/fish | grep -q 'static-pie'; then
+            echo "ERROR: binary is static-pie; bionilux cannot inject the shim" >&2
+            exit 1
+          fi
+          # pcre2 应为静态，避免设备运行时缺库
+          if ldd target/release/fish | grep -qi pcre2; then
+            echo "ERROR: pcre2 is linked dynamically" >&2
+            exit 1
+          fi
+          ./target/release/fish -N -c 'echo built=$version; uname -m'
+
+      - name: Package
+        run: |
+          set -eux
+          mkdir -p dist
+          cp fish-src/target/release/fish \
+             fish-src/target/release/fish_indent \
+             fish-src/target/release/fish_key_reader dist/
+          tar -cJf "fish-${FISH_VERSION}-aarch64-glibc.tar.xz" \
+             -C dist fish fish_indent fish_key_reader
+          sha256sum "fish-${FISH_VERSION}-aarch64-glibc.tar.xz" | tee SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fish-${{ env.FISH_VERSION }}-aarch64-glibc
+          path: |
+            fish-${{ env.FISH_VERSION }}-aarch64-glibc.tar.xz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90

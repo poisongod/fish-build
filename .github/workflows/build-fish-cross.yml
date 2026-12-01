@@ -1,0 +1,82 @@
+name: build fish (cross-compile aarch64, fallback)
+
+# 备选方案：如果 ubuntu-24.04-arm 原生 runner 用不了（例如 private 仓库不想付费），
+# 就在普通 x86_64 runner 上用 cross 交叉编译 aarch64。
+# cross 的镜像基于较老 glibc（约 2.17），产物兼容性反而更好。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FISH_VERSION: "4.9.3"
+  RUST_TARGET: "aarch64-unknown-linux-gnu"
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout fish ${{ env.FISH_VERSION }}
+        uses: actions/checkout@v4
+        with:
+          repository: fish-shell/fish-shell
+          ref: "4.9.3"
+          path: fish-src
+          fetch-depth: 0
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-gnu
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config gettext xz-utils
+
+      - name: Install cross
+        run: cargo install cross --locked
+
+      - name: Build
+        working-directory: fish-src
+        env:
+          PCRE2_SYS_STATIC: "1"
+          PREFIX: "/data/data/com.termux/files/usr/glibc"
+        run: cross build --release --locked --target "$RUST_TARGET"
+
+      - name: Verify
+        working-directory: fish-src
+        run: |
+          set -eux
+          BIN="target/${RUST_TARGET}/release/fish"
+          file "$BIN"
+          file "$BIN" | grep -q 'dynamically linked'
+          if file "$BIN" | grep -q 'static-pie'; then
+            echo "ERROR: static-pie; bionilux cannot inject the shim" >&2
+            exit 1
+          fi
+
+      - name: Package
+        working-directory: fish-src
+        run: |
+          set -eux
+          mkdir -p dist
+          cp "target/${RUST_TARGET}/release/fish" \
+             "target/${RUST_TARGET}/release/fish_indent" \
+             "target/${RUST_TARGET}/release/fish_key_reader" dist/
+          tar -cJf "fish-${FISH_VERSION}-aarch64-glibc-cross.tar.xz" \
+             -C dist fish fish_indent fish_key_reader
+          sha256sum "fish-${FISH_VERSION}-aarch64-glibc-cross.tar.xz" | tee SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fish-${{ env.FISH_VERSION }}-aarch64-glibc-cross
+          path: |
+            fish-${{ env.FISH_VERSION }}-aarch64-glibc-cross.tar.xz
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90
