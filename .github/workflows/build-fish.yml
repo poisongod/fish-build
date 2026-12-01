@@ -40,13 +40,28 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config gettext xz-utils
 
+      - name: Mirror codeberg dependency to GitHub
+        # codeberg.org 在 runner 上经常 504；官方仓库在 GitHub 有镜像且同一 commit 可拉取。
+        run: |
+          git config --global url."https://github.com/danielrainer/".insteadOf "https://codeberg.org/danielrainer/"
+          mkdir -p "$HOME/.cargo"
+          if ! grep -q '^\[net\]' "$HOME/.cargo/config.toml" 2>/dev/null; then
+            printf '[net]\ngit-fetch-with-cli = true\n' >> "$HOME/.cargo/config.toml"
+          fi
+
       - name: Build
         working-directory: fish-src
         env:
           # 让 pcre2-sys 静态编译 PCRE2，避免设备上缺 libpcre2-8.so.0
           PCRE2_SYS_STATIC: "1"
           PREFIX: ${{ env.TERMUX_GLIBC_PREFIX }}
-        run: cargo build --release --locked
+        run: |
+          for i in 1 2 3; do
+            cargo build --release --locked && exit 0
+            echo "build attempt $i failed, retrying..." >&2
+            sleep 10
+          done
+          exit 1
 
       - name: Verify dynamic linkage (bionilux preload 的前提)
         working-directory: fish-src
