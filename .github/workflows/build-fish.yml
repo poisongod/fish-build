@@ -108,7 +108,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "fish-${FISH_VERSION}-aarch64-glibc.tar.xz" \
-            SHA256SUMS \
-            --generate-notes
+          set -eux
+          FILES="fish-${FISH_VERSION}-aarch64-glibc.tar.xz SHA256SUMS"
+          # 注意：源码 checkout 在 fish-src/ 子目录，工作区根目录不是 git 仓库，
+          # gh 必须显式指定 --repo。
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" $FILES \
+              -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" $FILES \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --generate-notes
+          fi
